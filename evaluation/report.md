@@ -23,9 +23,9 @@
 | Input | Reader path | Time (seconds) | Scalar field match |
 |---|---|---:|---:|
 | Digital PDF | PyMuPDF embedded text | 0.007 | 8 / 8 |
-| Scanned PDF | PyMuPDF render + Tesseract OCR | 1.028 | 8 / 8 |
-| JPG image | Pillow + Tesseract OCR | 0.727 | 8 / 8 |
-| TIFF image | Pillow + Tesseract OCR | 0.707 | 8 / 8 |
+| Scanned PDF | PyMuPDF render + Tesseract OCR | 1.030 | 8 / 8 |
+| JPG image | Pillow + Tesseract OCR | 0.760 | 8 / 8 |
+| TIFF image | Pillow + Tesseract OCR | 0.770 | 8 / 8 |
 | XLSX workbook (two sheets) | openpyxl read-only | 0.005 | 8 / 8 |
 | CSV | pandas | 0.003 | 8 / 8 |
 
