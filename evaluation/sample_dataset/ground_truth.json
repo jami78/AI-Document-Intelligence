@@ -1,0 +1,26 @@
+[
+  {
+    "file": "01_digital_invoice.pdf",
+    "invoice_number": "INV-EVAL-001"
+  },
+  {
+    "file": "02_scanned_invoice.pdf",
+    "invoice_number": "INV-EVAL-002"
+  },
+  {
+    "file": "03_photo_invoice.jpg",
+    "invoice_number": "INV-EVAL-003"
+  },
+  {
+    "file": "04_tiff_invoice.tiff",
+    "invoice_number": "INV-EVAL-004"
+  },
+  {
+    "file": "05_invoice.xlsx",
+    "invoice_number": "INV-EVAL-001"
+  },
+  {
+    "file": "06_invoice.csv",
+    "invoice_number": "INV-EVAL-001"
+  }
+]

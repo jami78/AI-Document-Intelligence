@@ -1,0 +1,144 @@
+# AI-Powered Document Intelligence
+
+A deliberately small, auditable invoice-intelligence starter project. It accepts PDFs, common image formats, Excel workbooks, and CSV files; extracts text; creates one structured invoice record per uploaded file; validates arithmetic and duplicates; stores processing history; and exposes upload, review, search, and reconciliation APIs with a React frontend.
+
+## What is included
+
+- **Backend:** FastAPI, Pydantic v2, SQLAlchemy, SQLite for local development, PostgreSQL in Docker Compose.
+- **Background processing:** FastAPI background tasks in the simplest local mode; Celery + Redis in Docker Compose for durable queued work and retry/reprocessing workflows.
+- **Document readers:** PyMuPDF for digital PDFs; page-wise Tesseract OCR for scanned/mixed PDFs; Pillow/Tesseract for JPG/PNG/TIFF (including multi-frame TIFF); openpyxl for XLSX; pandas + xlrd for XLS; pandas for CSV.
+- **Extraction:** Optional OpenAI-compatible structured extraction (`OPENAI_API_KEY`); conservative regex/rules baseline when no key is configured or the LLM provider fails. The method is recorded in processing history. Missing values remain `null`.
+- **Validation:** required fields, negative amounts, subtotal + tax vs total, line-item extension and subtotal checks, and potential duplicate invoice detection.
+- **Search:** keyword search by filename, extracted text, invoice number, or supplier. Optional semantic search uses OpenAI embeddings and a JSON vector column for this small starter; production deployments should use pgvector or a dedicated vector database.
+- **Reconciliation:** compare invoice number, date, supplier, customer, subtotal, tax, total, and currency across selected PDFs and spreadsheets.
+- **Frontend:** simple React/Vite review dashboard with upload, status polling, search, corrections, validation messages, reprocessing, and cross-document comparison.
+- **Tests and evaluation:** automated backend tests plus a reproducible synthetic labeled dataset and measurement script.
+
+## Quick start (local development)
+
+Prerequisites: Python 3.11+, Node.js 20+, Tesseract OCR installed and available on `PATH`.
+
+### 1. Backend
+
+```bash
+cd backend
+python -m venv .venv
+# macOS/Linux
+source .venv/bin/activate
+# Windows PowerShell: .venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+cp .env.example .env
+uvicorn app.main:app --reload
+```
+
+The API starts at `http://localhost:8000`; interactive API docs are at `http://localhost:8000/docs`.
+
+Local mode defaults to SQLite and FastAPI `BackgroundTasks`, which keeps setup straightforward. This is suitable for a demo, not a production durable queue: a process restart can interrupt in-flight work. For reliable queued jobs, use the Docker Compose stack below.
+
+### 2. Frontend
+
+In a second terminal:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open `http://localhost:5173`. The frontend uses `VITE_API_URL` (defaults to `http://localhost:8000`) and optional `VITE_API_KEY`.
+
+### 3. Optional LLM extraction and semantic search
+
+Set `OPENAI_API_KEY` in `backend/.env` and restart the API. `OPENAI_MODEL` defaults to `gpt-4o-mini`. The extraction call asks for JSON and explicitly instructs the model not to infer missing values. If the provider fails, the rules baseline is used and the selected mode is recorded in the processing event history.
+
+Without an API key, the app still runs end-to-end using deterministic label/amount extraction. Semantic search returns a clear `503` response when embeddings are not configured; keyword search always works.
+
+## Durable queue / Docker Compose
+
+From the repository root:
+
+```bash
+cp .env.example .env  # if using the optional root example; otherwise create a root .env
+# Set POSTGRES_PASSWORD and API_KEY in the root .env before exposing services.
+docker compose up --build
+```
+
+Create a root `.env` with at least:
+
+```dotenv
+POSTGRES_PASSWORD=replace-with-a-long-random-password
+API_KEY=replace-with-a-different-long-random-secret
+OPENAI_API_KEY=
+OPENAI_MODEL=gpt-4o-mini
+```
+
+Services:
+
+- Frontend: `http://localhost:5173`
+- API: `http://localhost:8000`
+- API docs: `http://localhost:8000/docs`
+- Redis queue and PostgreSQL database are internal to the Compose network.
+
+The API and worker share the same persistent upload volume. Celery uses late acknowledgments and a prefetch multiplier of one to reduce the chance of losing in-flight jobs when a worker exits. Increase worker replicas/concurrency only after load testing OCR memory/CPU use. The Compose frontend receives the configured API key at build/runtime through `VITE_API_KEY`; do not embed a privileged shared key in a public production frontend. Put authentication in a trusted server-side proxy or implement user-scoped auth before production.
+
+## API overview
+
+All routes are under `http://localhost:8000`. Set `X-API-Key: <API_KEY>` when `API_KEY` is configured.
+
+| Method | Route | Purpose |
+|---|---|---|
+| `GET` | `/health` | Service health and queue mode |
+| `POST` | `/documents` | Upload one or more files (`multipart/form-data`, repeated `files` fields) |
+| `GET` | `/documents` | List/filter documents (`q`, `status`, `limit`, `offset`) |
+| `GET` | `/documents/{id}` | Processing status and extracted fields |
+| `GET` | `/documents/{id}/text` | Extracted text |
+| `GET` | `/documents/{id}/history` | Processing events and correction revisions |
+| `PATCH` | `/documents/{id}` | Save human corrections and rerun validation |
+| `POST` | `/documents/{id}/reprocess` | Requeue a failed or previously processed document |
+| `GET` | `/search?q=...&mode=keyword\|semantic` | Search stored documents |
+| `POST` | `/reconcile` | Compare 2–20 document IDs across extracted invoice fields |
+
+`POST /documents` returns `202 Accepted`. Poll `GET /documents/{id}` until `completed`, `needs_review`, or `failed`. `needs_review` is a normal workflow state, not a processing failure.
+
+## Tests
+
+```bash
+cd backend
+python -m pytest -q
+```
+
+The tests cover digital PDF text extraction, spreadsheet parsing, OCR, corrupted PDFs, conservative extraction, validation rules, service updates, API upload/correction/history, and PDF-to-PDF reconciliation. The OCR test requires Tesseract; skip it when Tesseract is not installed.
+
+## Reproducible evaluation
+
+From the repository root:
+
+```bash
+python scripts/create_eval_dataset.py
+cd backend && python -m pytest -q && cd ..
+python scripts/evaluate.py
+```
+
+The evaluation script writes `evaluation/latest_results.json`. `evaluation/report.md` contains the measured run captured for this submission. The dataset is synthetic and deliberately small: report it as a smoke-test baseline, not as evidence of production-grade accuracy. Re-run it after code/model changes and replace the report with measured results from a representative, manually labeled validation set before making real performance claims.
+
+## Architecture and schema
+
+- [Architecture and processing flow](docs/architecture.md)
+- [Database schema](docs/database-schema.md)
+- [Evaluation report](evaluation/report.md)
+
+## Important scope and production hardening notes
+
+1. **One invoice record per uploaded file.** Multi-page invoices are supported. A single PDF containing many independent invoices is not automatically split into separate invoice records in this starter; add invoice-boundary detection and parent/child document records for that use case.
+2. **OCR language:** default is `eng`. Install the required Tesseract language packs and set `OCR_LANGUAGE` for other languages. PDF pages with embedded text are not OCRed unless the extracted page text is sparse.
+3. **Semantic search:** vectors are stored as JSON and ranked in application memory to keep this project setup small. Replace this with pgvector / a vector service for large corpora.
+4. **Authentication:** the optional `API_KEY` is a single shared-secret demonstration guard, not user identity, authorization, or audit attribution. Use SSO/OIDC, user/role permissions, and server-side API calls in production.
+5. **File security:** set upload limits; keep storage private; scan files for malware; restrict document downloads; consider archive/decompression limits for spreadsheet formats; encrypt disks/backups; rotate secrets; and enforce retention/deletion policies.
+6. **Data integrity:** `PATCH` stores a before/after revision and reruns validations. For production, add optimistic locking/version columns and stronger reviewer identity/sign-off.
+7. **Reliability:** add Celery retry/backoff policies, dead-letter handling, idempotency keys, queue monitoring, structured logs, tracing, and alerts. The worker concurrency default of two is conservative because OCR is CPU/memory intensive.
+8. **Evaluation:** use a held-out labeled dataset spanning suppliers, layouts, languages, scan qualities, currencies, tax structures, and spreadsheet formats. Measure field precision/recall, exact-match accuracy, numeric tolerance accuracy, line-item accuracy, review rate, latency percentiles, throughput, and failure categories.
+9. **PDFs with 1,000 pages:** the parser iterates pages and reports page-level progress rather than rendering the whole PDF at once. Text is accumulated for the single-invoice extraction step, so very large multi-invoice bundles should be split or processed with a chunked/boundary-aware extraction strategy.
+
+## AI-assisted development disclosure
+
+This repository was prepared with AI assistance. The implementation should be reviewed, tested, and adapted by the submitting candidate. No production accuracy or compliance certification is implied by the sample evaluation.

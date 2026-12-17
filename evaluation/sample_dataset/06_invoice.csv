@@ -1,0 +1,11 @@
+Field,Value,,
+Invoice Number,INV-EVAL-001,,
+Invoice Date,2026-11-20,,
+Supplier,Acme Supplies Ltd,,
+Customer,Northwind Traders,,
+Currency,USD,,
+Subtotal,200.00,,
+Tax,20.00,,
+Grand Total,220.00,,
+Description,Quantity,Unit Price,Amount
+Consulting Services,2,100.00,200.00
