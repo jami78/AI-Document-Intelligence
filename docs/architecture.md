@@ -18,6 +18,8 @@ flowchart TD
     TXT --> EXT[LLM JSON extraction / rules baseline]
     EXT --> VAL[Validation and duplicate checks]
     VAL --> DB
+    DB -->|source text + extracted JSON| REVIEW[Optional LLM verification]
+    REVIEW -->|advisory findings + evidence| DB
     EXT --> EMB[Optional OpenAI embeddings]
     EMB --> DB
     U -->|reconcile selected records| API
@@ -32,7 +34,8 @@ flowchart TD
 3. Text is passed to the configured LLM extractor when credentials are present. Otherwise, a deterministic rules baseline extracts explicitly labeled values. Provider errors fall back to rules and are recorded as an event. Missing values remain null.
 4. Pydantic normalizes the invoice structure. Validation checks required fields, money arithmetic, line item extensions, line item subtotal, duplicate file hashes, and same-supplier/same-invoice-number records.
 5. The database stores extracted text, JSON result, issues, current state, processing events, optional embedding, and manual correction revisions.
-6. Keyword search uses SQL filtering. Semantic search uses an optional embedding API and in-process cosine scoring in this starter. Reconciliation compares invoice identity, dates, parties, financial totals, currency, and line-item JSON across selected records without silently modifying them.
+6. Optional LLM verification compares stored source text with the extracted JSON, classifies the document type, and records evidence-backed advisory findings without changing extracted values.
+7. Keyword search uses SQL filtering. Semantic search uses an optional embedding API and in-process cosine scoring in this starter. 8. Reconciliation compares invoice identity, dates, parties, financial totals, currency, and line-item JSON across selected records without silently modifying them.
 
 ## Queue modes
 

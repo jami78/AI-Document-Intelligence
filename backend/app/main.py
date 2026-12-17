@@ -1,30 +1,24 @@
 from __future__ import annotations
 
 import hashlib
-import hmac
 from contextlib import asynccontextmanager
 import mimetypes
 import uuid
 from pathlib import Path
 
-from fastapi import BackgroundTasks, Depends, FastAPI, File, Header, HTTPException, Query, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 
 from . import crud
-from .config import API_KEY, CELERY_ENABLED, CORS_ORIGINS, MAX_UPLOAD_MB, STORAGE_DIR
+from .config import CELERY_ENABLED, CORS_ORIGINS, MAX_UPLOAD_MB, OPENAI_API_KEY, STORAGE_DIR
 from .database import SessionLocal, get_db, init_db
 from .embeddings import cosine_similarity, embed_text
 from .models import Document
-from .processing import SUPPORTED_EXTENSIONS, file_type_for
+from .processing import SUPPORTED_EXTENSIONS, file_type_for, llm_review_invoice
 from .reconcile import reconcile_documents
 from .schema import CorrectionRequest, DocumentOut, HealthResponse, InvoiceData, ReconcileRequest, SearchResponse
 from .services import process_document, revalidate_document
-
-
-async def check_api_key(x_api_key: str | None = Header(default=None)):
-    if API_KEY and (not x_api_key or not hmac.compare_digest(API_KEY, x_api_key)):
-        raise HTTPException(status_code=401, detail="A valid X-API-Key header is required.")
 
 
 @asynccontextmanager
@@ -37,8 +31,7 @@ app = FastAPI(
     lifespan=lifespan,
     title="Document Intelligence API",
     version="1.0.0",
-    description="Invoice extraction, validation, search, and cross-document reconciliation.",
-    dependencies=[Depends(check_api_key)],
+    description="Invoice extraction, validation, search, and cross-document reconciliation. Local demo API; add authentication before public deployment.",
 )
 app.add_middleware(
     CORSMiddleware,
@@ -210,6 +203,63 @@ def reprocess_document(document_id: str, background_tasks: BackgroundTasks, db: 
     db.commit()
     _schedule(document.id, background_tasks)
     return document
+
+
+@app.post("/documents/{document_id}/llm-review")
+def review_document_with_llm(document_id: str, db: Session = Depends(get_db)):
+    """Ask the configured LLM to independently audit extracted data against source text."""
+    if not OPENAI_API_KEY:
+        raise HTTPException(
+            status_code=503,
+            detail="LLM review is unavailable. Set OPENAI_API_KEY in backend/.env and restart FastAPI.",
+        )
+    document = crud.get_document(db, document_id)
+    if not document:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    if not document.extracted_text or not document.extracted_data:
+        raise HTTPException(status_code=409, detail="The document must finish extraction before LLM review.")
+
+    try:
+        invoice = InvoiceData.model_validate(document.extracted_data)
+        report = llm_review_invoice(document.extracted_text, invoice)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"LLM review failed: {type(exc).__name__}: {str(exc)[:400]}") from exc
+
+    # Replace prior LLM findings without disturbing deterministic validation results.
+    existing = [
+        item for item in (document.validation_errors or [])
+        if not str(item.get("code", "")).startswith("llm_review")
+        and item.get("code") != "llm_not_invoice"
+    ]
+    llm_issues = []
+    for finding in report.findings:
+        evidence = f' Source evidence: “{finding.evidence}”' if finding.evidence else ""
+        llm_issues.append({
+            "code": "llm_review_finding",
+            "field": finding.field,
+            # LLM observations remain warnings; deterministic rules retain hard-error status.
+            "severity": "warning",
+            "message": f"LLM review: {finding.message}{evidence}",
+        })
+    if not report.looks_like_invoice:
+        llm_issues.append({
+            "code": "llm_not_invoice",
+            "field": "document_type",
+            "severity": "warning",
+            "message": f"LLM classified this document as '{report.document_type}', not a clear invoice. Invoice-specific validation may not apply.",
+        })
+
+    document.validation_errors = existing + llm_issues
+    document.status = "needs_review" if document.validation_errors else "completed"
+    document.stage = "llm_reviewed"
+    import json as _json
+    crud.add_event(db, document, "llm_review_completed", _json.dumps(report.model_dump(mode="json"), ensure_ascii=False))
+    db.commit()
+    return {
+        **report.model_dump(mode="json"),
+        "validation_errors": document.validation_errors,
+        "note": "Advisory LLM review only. It does not overwrite extracted values; verify findings against the original document.",
+    }
 
 
 @app.get("/search", response_model=SearchResponse)

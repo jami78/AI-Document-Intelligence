@@ -1,2 +1,3 @@
-................                                                         [100%]
-16 passed in 9.73s (PYTEST_DISABLE_PLUGIN_AUTOLOAD=1)
+Command: PYTHONPATH=. python -m pytest -q (from backend/)
+Result: 18 passed
+Notes: backend tests passed in the build environment; OCR tests use the available Tesseract setup in that environment.

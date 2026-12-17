@@ -88,15 +88,15 @@ pip install -r requirements.txt
 streamlit run streamlit_app.py
 ```
 
-Open `http://localhost:8501`. By default, Streamlit connects to `http://localhost:8000`. Configure `DOCUMENT_API_URL` and, when API authentication is enabled, `DOCUMENT_API_KEY` in the environment or enter them in the sidebar.
+Open `http://localhost:8501`. By default, Streamlit connects to `http://localhost:8000`. Configure `DOCUMENT_API_URL` in the environment or edit the FastAPI URL in the sidebar. The local demo does not require a shared API key.
 
-The dashboard has four areas: multi-file upload and live queue status; document review, JSON corrections, validation errors and reprocessing; keyword/semantic search; and PDF/PDF or PDF/spreadsheet reconciliation.
+The dashboard has four areas: multi-file upload and live queue status; document review, JSON corrections, validation errors, one-click LLM verification, always-visible plain-text extraction output/download, and reprocessing; keyword/semantic search; and PDF/PDF or PDF/spreadsheet reconciliation.
 
-### 3. Optional LLM extraction and semantic search
+### 3. Optional LLM extraction, verification, and semantic search
 
-Set `OPENAI_API_KEY` in `backend/.env` and restart the API. `OPENAI_MODEL` defaults to `gpt-4o-mini`. The extraction call asks for JSON and explicitly instructs the model not to infer missing values. If the provider fails, the rules baseline is used and the selected mode is recorded in the processing event history.
+Set `OPENAI_API_KEY` in `backend/.env` and restart the API. `OPENAI_MODEL` defaults to `gpt-4o-mini`. The extraction call asks for JSON and explicitly instructs the model not to infer missing values. If the provider fails, the rules baseline is used and the selected mode is recorded in the processing event history. In the document review screen, **Run LLM verification** performs a second-pass audit: it classifies the document and checks extracted values against source text, reporting evidence-backed concerns as advisory warnings. It never silently changes the extracted data.
 
-Without an API key, the app still runs end-to-end using deterministic label/amount extraction. Semantic search returns a clear `503` response when embeddings are not configured; keyword search always works.
+Without `OPENAI_API_KEY`, the app still runs using deterministic label/amount extraction; LLM verification and semantic search are unavailable, while keyword search always works. The provider key is optional and is separate from the removed shared API authentication key.
 
 ## Durable queue / Docker Compose
 
@@ -104,7 +104,7 @@ From the repository root:
 
 ```bash
 cp .env.example .env  # if using the optional root example; otherwise create a root .env
-# Set POSTGRES_PASSWORD and API_KEY in the root .env before exposing services.
+# Set POSTGRES_PASSWORD in the root .env. Add authentication before any public deployment.
 docker compose up --build
 ```
 
@@ -112,7 +112,6 @@ Create a root `.env` with at least:
 
 ```dotenv
 POSTGRES_PASSWORD=replace-with-a-long-random-password
-API_KEY=replace-with-a-different-long-random-secret
 OPENAI_API_KEY=
 OPENAI_MODEL=gpt-4o-mini
 ```
@@ -124,11 +123,11 @@ Services:
 - API docs: `http://localhost:8000/docs`
 - Redis queue and PostgreSQL database are internal to the Compose network.
 
-The API and worker share the same persistent upload volume. Celery uses late acknowledgments and a prefetch multiplier of one to reduce the chance of losing in-flight jobs when a worker exits. Increase worker replicas/concurrency only after load testing OCR memory/CPU use. The Streamlit frontend sends the configured API key server-side from its container environment; do not expose a privileged shared key in a public deployment. Put authentication in a trusted server-side proxy or implement user-scoped auth before production. The backend Docker image already installs `tesseract-ocr`, so local Windows installation is not needed when you run the full Docker Compose stack.
+The API and worker share the same persistent upload volume. Celery uses late acknowledgments and a prefetch multiplier of one to reduce the chance of losing in-flight jobs when a worker exits. Increase worker replicas/concurrency only after load testing OCR memory/CPU use. The local demo API has no built-in shared-key authentication. Do not expose it directly to the public internet. Put authentication in a trusted server-side proxy or implement user-scoped authentication and authorization before production. The backend Docker image already installs `tesseract-ocr`, so local Windows installation is not needed when you run the full Docker Compose stack.
 
 ## API overview
 
-All routes are under `http://localhost:8000`. Set `X-API-Key: <API_KEY>` when `API_KEY` is configured.
+All routes are under `http://localhost:8000`. The local demo API does not require an API key. Add authentication before exposing it outside a trusted local network.
 
 | Method | Route | Purpose |
 |---|---|---|
@@ -138,6 +137,7 @@ All routes are under `http://localhost:8000`. Set `X-API-Key: <API_KEY>` when `A
 | `GET` | `/documents/{id}` | Processing status and extracted fields |
 | `GET` | `/documents/{id}/text` | Extracted text |
 | `GET` | `/documents/{id}/history` | Processing events and correction revisions |
+| `POST` | `/documents/{id}/llm-review` | Independently audit extracted values against source text (requires `OPENAI_API_KEY`) |
 | `PATCH` | `/documents/{id}` | Save human corrections and rerun validation |
 | `POST` | `/documents/{id}/reprocess` | Requeue a failed or previously processed document |
 | `GET` | `/search?q=...&mode=keyword\|semantic` | Search stored documents |
@@ -186,7 +186,7 @@ The evaluation script writes `evaluation/latest_results.json`. `evaluation/repor
 1. **One invoice record per uploaded file.** Multi-page invoices are supported. A single PDF containing many independent invoices is not automatically split into separate invoice records in this starter; add invoice-boundary detection and parent/child document records for that use case.
 2. **OCR language:** default is `eng`. Install the required Tesseract language packs and set `OCR_LANGUAGE` for other languages. PDF pages with embedded text are not OCRed unless the extracted page text is sparse.
 3. **Semantic search:** vectors are stored as JSON and ranked in application memory to keep this project setup small. Replace this with pgvector / a vector service for large corpora.
-4. **Authentication:** the optional `API_KEY` is a single shared-secret demonstration guard, not user identity, authorization, or audit attribution. Use SSO/OIDC, user/role permissions, and server-side API calls in production.
+4. **Authentication:** shared API-key authentication has been removed for simpler local development. The API is unauthenticated; do not expose it publicly. Add SSO/OIDC, user/role permissions, rate limiting, and audit attribution before production.
 5. **File security:** set upload limits; keep storage private; scan files for malware; restrict document downloads; consider archive/decompression limits for spreadsheet formats; encrypt disks/backups; rotate secrets; and enforce retention/deletion policies.
 6. **Data integrity:** `PATCH` stores a before/after revision and reruns validations. For production, add optimistic locking/version columns and stronger reviewer identity/sign-off.
 7. **Reliability:** add Celery retry/backoff policies, dead-letter handling, idempotency keys, queue monitoring, structured logs, tracing, and alerts. The worker concurrency default of two is conservative because OCR is CPU/memory intensive.

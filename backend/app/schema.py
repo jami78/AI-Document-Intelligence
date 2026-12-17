@@ -32,6 +32,19 @@ class ValidationIssue(BaseModel):
     message: str
 
 
+class LLMReviewFinding(BaseModel):
+    field: str
+    message: str
+    evidence: str | None = None
+
+
+class LLMReviewReport(BaseModel):
+    document_type: Literal["invoice", "receipt", "credit_note", "purchase_order", "statement", "other", "uncertain"] = "uncertain"
+    looks_like_invoice: bool = False
+    summary: str = ""
+    findings: list[LLMReviewFinding] = Field(default_factory=list)
+
+
 class ProcessingEventOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     event: str

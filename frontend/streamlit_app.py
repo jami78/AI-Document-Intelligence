@@ -16,16 +16,12 @@ st.set_page_config(
 )
 
 DEFAULT_API_URL = os.getenv("DOCUMENT_API_URL", "http://localhost:8000").rstrip("/")
-DEFAULT_API_KEY = os.getenv("DOCUMENT_API_KEY", os.getenv("API_KEY", ""))
 ALLOWED_TYPES = ["pdf", "jpg", "jpeg", "png", "tif", "tiff", "xlsx", "xls", "csv"]
 
 
 def api_call(method: str, path: str, **kwargs: Any) -> Any:
     """Call the backend and raise a readable exception for the UI."""
     headers = kwargs.pop("headers", {})
-    api_key = st.session_state.get("api_key", "")
-    if api_key:
-        headers["X-API-Key"] = api_key
     try:
         response = requests.request(
             method,
@@ -74,8 +70,7 @@ def get_documents(query: str | None = None, limit: int = 100) -> list[dict[str, 
 # Sidebar connection settings.
 st.sidebar.title("⚙️ Connection")
 st.sidebar.text_input("FastAPI URL", value=DEFAULT_API_URL, key="api_url")
-st.sidebar.text_input("API key (if enabled)", value=DEFAULT_API_KEY, type="password", key="api_key")
-st.sidebar.caption("The API key is sent to FastAPI as the X-API-Key header.")
+st.sidebar.caption("Local demo connection. No shared API key is required.")
 
 st.title("📄 Document Intelligence")
 st.caption("Upload invoices, extract structured data, validate amounts, and reconcile documents.")
@@ -222,6 +217,28 @@ with review_tab:
             elif document["status"] in {"queued", "processing"}:
                 st.info("Extraction is still in progress. This document's status will update on refresh.")
 
+            st.markdown("#### LLM verification")
+            st.caption("A second-pass review compares the extracted values with the source text. Findings are advisory and never overwrite extracted values.")
+            if st.button("Run LLM verification", key=f"llm_review_{selected_id}", type="secondary"):
+                try:
+                    review = api_call("POST", f"/documents/{selected_id}/llm-review", timeout=120)
+                    document["validation_errors"] = review.get("validation_errors", document.get("validation_errors", []))
+                    st.success(f"Review complete · document type: {review.get('document_type', 'uncertain')}")
+                    st.write(review.get("summary", ""))
+                    findings = review.get("findings", [])
+                    if findings:
+                        for finding in findings:
+                            st.warning(f"**{finding.get('field', 'Document')}** — {finding.get('message', '')}")
+                            if finding.get("evidence"):
+                                st.caption(f"Source evidence: {finding['evidence']}")
+                    else:
+                        st.success("The LLM found no clear extraction conflicts.")
+                    st.info(review.get("note", ""))
+                except Exception as exc:
+                    show_api_error(exc)
+                    if "OPENAI_API_KEY" in str(exc):
+                        st.info("Add OPENAI_API_KEY to backend/.env and restart FastAPI. The shared API_KEY has been removed; this is the separate provider key.")
+
             issues = document.get("validation_errors") or []
             st.markdown("#### Validation")
             if issues:
@@ -231,9 +248,21 @@ with review_tab:
             else:
                 st.success("No validation issues reported.")
 
-            with st.expander("Extracted source text"):
-                text_result = api_call("GET", f"/documents/{selected_id}/text")
-                st.text_area("Text", value=text_result.get("text") or "", height=280, disabled=True)
+            st.markdown("#### Extracted source text")
+            try:
+                text_result = api_call("GET", f"/documents/{selected_id}/text", timeout=180)
+                extracted_text = text_result.get("text") or ""
+                st.caption(f"{len(extracted_text):,} characters · plain text from the document reader/OCR")
+                st.text_area("Extracted text (read-only)", value=extracted_text, height=420, disabled=True)
+                st.download_button(
+                    "Download extracted text (.txt)",
+                    data=extracted_text,
+                    file_name=f"{document['original_filename']}.txt",
+                    mime="text/plain",
+                    key=f"download_text_{selected_id}",
+                )
+            except Exception as exc:
+                show_api_error(exc)
 
             with st.expander("Processing history and correction revisions"):
                 history = api_call("GET", f"/documents/{selected_id}/history")
