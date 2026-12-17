@@ -16,10 +16,15 @@ import pytesseract
 from PIL import Image, ImageOps
 from openpyxl import load_workbook
 
-from .config import OCR_DPI, OCR_LANGUAGE, OPENAI_API_KEY, OPENAI_BASE_URL, OPENAI_MODEL
+from .config import OCR_DPI, OCR_LANGUAGE, OPENAI_API_KEY, OPENAI_BASE_URL, OPENAI_MODEL, TESSERACT_CMD
 from .schema import InvoiceData, InvoiceLineItem
 
 SUPPORTED_EXTENSIONS = {".pdf", ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".xlsx", ".xls", ".csv"}
+
+# pytesseract is only a Python wrapper. The separate Tesseract executable must
+# be installed on the machine/container running this backend.
+if TESSERACT_CMD:
+    pytesseract.pytesseract.tesseract_cmd = TESSERACT_CMD
 
 
 def file_type_for(path: str | Path) -> str:
@@ -110,7 +115,18 @@ def _preprocess_for_ocr(image: Image.Image) -> Image.Image:
 
 def ocr_image(image: Image.Image) -> str:
     prepared = _preprocess_for_ocr(image)
-    return pytesseract.image_to_string(prepared, lang=OCR_LANGUAGE, config="--psm 6", timeout=60)
+    try:
+        return pytesseract.image_to_string(prepared, lang=OCR_LANGUAGE, config="--psm 6", timeout=60)
+    except pytesseract.TesseractNotFoundError as exc:
+        raise RuntimeError(
+            "Tesseract OCR executable was not found. Install Tesseract on the machine "
+            "running the FastAPI backend, then restart the backend. On Windows, install "
+            "the UB Mannheim Tesseract package and either add "
+            r"C:\Program Files\Tesseract-OCR to PATH or set "
+            "TESSERACT_CMD=C:/Program Files/Tesseract-OCR/tesseract.exe in backend/.env. "
+            "On Ubuntu/Debian run: sudo apt update && sudo apt install -y tesseract-ocr. "
+            "Verify with: tesseract --version."
+        ) from exc
 
 
 def _read_pdf(path: Path, progress_callback: Callable[[int, int], None] | None = None) -> tuple[str, int]:

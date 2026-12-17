@@ -22,4 +22,5 @@ OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
 MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "50"))
 OCR_DPI = int(os.getenv("OCR_DPI", "220"))
 OCR_LANGUAGE = os.getenv("OCR_LANGUAGE", "eng")
-CORS_ORIGINS = [x.strip() for x in os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",") if x.strip()]
+TESSERACT_CMD = os.getenv("TESSERACT_CMD", "").strip()
+CORS_ORIGINS = [x.strip() for x in os.getenv("CORS_ORIGINS", "http://localhost:8501").split(",") if x.strip()]

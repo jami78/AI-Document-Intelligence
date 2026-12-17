@@ -132,3 +132,15 @@ def test_mixed_multpage_pdf_uses_text_and_page_ocr(tmp_path):
     assert pages == 2
     assert "embedded searchable text" in text
     assert "98765" in text
+
+
+def test_missing_tesseract_has_actionable_message(monkeypatch):
+    from app import processing
+
+    def missing_executable(*args, **kwargs):
+        raise processing.pytesseract.TesseractNotFoundError()
+
+    monkeypatch.setattr(processing.pytesseract, "image_to_string", missing_executable)
+    with pytest.raises(RuntimeError, match="Install Tesseract") as error:
+        processing.ocr_image(Image.new("RGB", (20, 20), "white"))
+    assert "TESSERACT_CMD" in str(error.value)

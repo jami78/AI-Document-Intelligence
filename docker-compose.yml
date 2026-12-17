@@ -32,7 +32,7 @@ services:
       CELERY_ENABLED: "true"
       STORAGE_DIR: /data/storage
       API_KEY: ${API_KEY:-}
-      CORS_ORIGINS: http://localhost:5173
+      CORS_ORIGINS: http://localhost:8501
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
     ports:
@@ -63,16 +63,12 @@ services:
         condition: service_healthy
 
   frontend:
-    image: node:22-alpine
-    working_dir: /ui
-    command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
+    build: ./frontend
     environment:
-      VITE_API_URL: http://localhost:8000
-      VITE_API_KEY: ${API_KEY:-}
+      DOCUMENT_API_URL: http://api:8000
+      DOCUMENT_API_KEY: ${API_KEY:-}
     ports:
-      - "5173:5173"
-    volumes:
-      - ./frontend:/ui
+      - "8501:8501"
     depends_on:
       - api
 

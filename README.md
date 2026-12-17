@@ -1,6 +1,6 @@
 # AI-Powered Document Intelligence
 
-A deliberately small, auditable invoice-intelligence starter project. It accepts PDFs, common image formats, Excel workbooks, and CSV files; extracts text; creates one structured invoice record per uploaded file; validates arithmetic and duplicates; stores processing history; and exposes upload, review, search, and reconciliation APIs with a React frontend.
+A deliberately small, auditable invoice-intelligence starter project. It accepts PDFs, common image formats, Excel workbooks, and CSV files; extracts text; creates one structured invoice record per uploaded file; validates arithmetic and duplicates; stores processing history; and exposes upload, review, search, and reconciliation APIs with a Streamlit frontend.
 
 ## What is included
 
@@ -11,12 +11,51 @@ A deliberately small, auditable invoice-intelligence starter project. It accepts
 - **Validation:** required fields, negative amounts, subtotal + tax vs total, line-item extension and subtotal checks, and potential duplicate invoice detection.
 - **Search:** keyword search by filename, extracted text, invoice number, or supplier. Optional semantic search uses OpenAI embeddings and a JSON vector column for this small starter; production deployments should use pgvector or a dedicated vector database.
 - **Reconciliation:** compare invoice number, date, supplier, customer, subtotal, tax, total, and currency across selected PDFs and spreadsheets.
-- **Frontend:** simple React/Vite review dashboard with upload, status polling, search, corrections, validation messages, reprocessing, and cross-document comparison.
+- **Frontend:** simple Streamlit review dashboard with multi-file upload, automatic processing-status refresh, search, corrections, validation messages, reprocessing, and cross-document comparison.
 - **Tests and evaluation:** automated backend tests plus a reproducible synthetic labeled dataset and measurement script.
 
 ## Quick start (local development)
 
-Prerequisites: Python 3.11+, Node.js 20+, Tesseract OCR installed and available on `PATH`.
+Prerequisites: Python 3.11+ and Tesseract OCR installed on the machine running the FastAPI backend. The Streamlit UI is Python-based; Node.js is not required.
+
+### 0. Install Tesseract OCR (required for scanned PDFs and images)
+
+`pytesseract` is only the Python wrapper. The separate Tesseract OCR program must be installed on the same machine/container that runs FastAPI.
+
+**Windows (recommended for local development):**
+
+1. Download and install the 64-bit Windows installer linked by the [Tesseract installation guide](https://tesseract-ocr.github.io/tessdoc/Installation.html) (UB Mannheim builds).
+2. Keep the default installation folder: `C:\Program Files\Tesseract-OCR`.
+3. Open a new PowerShell window and verify:
+
+   ```powershell
+   tesseract --version
+   ```
+
+4. If PowerShell says the command is not recognized, add `C:\Program Files\Tesseract-OCR` to the Windows `Path` environment variable, then close and reopen PowerShell / VS Code. Alternatively, set the executable path explicitly in `backend/.env`:
+
+   ```dotenv
+   TESSERACT_CMD=C:/Program Files/Tesseract-OCR/tesseract.exe
+   ```
+
+   The project reads this setting and configures `pytesseract` automatically.
+
+**Ubuntu / Debian:**
+
+```bash
+sudo apt update
+sudo apt install -y tesseract-ocr
+tesseract --version
+```
+
+**macOS (Homebrew):**
+
+```bash
+brew install tesseract
+tesseract --version
+```
+
+The default OCR language is English (`OCR_LANGUAGE=eng`). Install the matching language data before selecting another language. See the [official installation guide](https://tesseract-ocr.github.io/tessdoc/Installation.html) for platform and language-pack details.
 
 ### 1. Backend
 
@@ -35,17 +74,23 @@ The API starts at `http://localhost:8000`; interactive API docs are at `http://l
 
 Local mode defaults to SQLite and FastAPI `BackgroundTasks`, which keeps setup straightforward. This is suitable for a demo, not a production durable queue: a process restart can interrupt in-flight work. For reliable queued jobs, use the Docker Compose stack below.
 
-### 2. Frontend
+### 2. Streamlit frontend
 
-In a second terminal:
+In a second terminal, from the repository root:
 
 ```bash
 cd frontend
-npm install
-npm run dev
+python -m venv .venv
+# macOS/Linux
+source .venv/bin/activate
+# Windows PowerShell: .venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+streamlit run streamlit_app.py
 ```
 
-Open `http://localhost:5173`. The frontend uses `VITE_API_URL` (defaults to `http://localhost:8000`) and optional `VITE_API_KEY`.
+Open `http://localhost:8501`. By default, Streamlit connects to `http://localhost:8000`. Configure `DOCUMENT_API_URL` and, when API authentication is enabled, `DOCUMENT_API_KEY` in the environment or enter them in the sidebar.
+
+The dashboard has four areas: multi-file upload and live queue status; document review, JSON corrections, validation errors and reprocessing; keyword/semantic search; and PDF/PDF or PDF/spreadsheet reconciliation.
 
 ### 3. Optional LLM extraction and semantic search
 
@@ -74,12 +119,12 @@ OPENAI_MODEL=gpt-4o-mini
 
 Services:
 
-- Frontend: `http://localhost:5173`
+- Streamlit frontend: `http://localhost:8501`
 - API: `http://localhost:8000`
 - API docs: `http://localhost:8000/docs`
 - Redis queue and PostgreSQL database are internal to the Compose network.
 
-The API and worker share the same persistent upload volume. Celery uses late acknowledgments and a prefetch multiplier of one to reduce the chance of losing in-flight jobs when a worker exits. Increase worker replicas/concurrency only after load testing OCR memory/CPU use. The Compose frontend receives the configured API key at build/runtime through `VITE_API_KEY`; do not embed a privileged shared key in a public production frontend. Put authentication in a trusted server-side proxy or implement user-scoped auth before production.
+The API and worker share the same persistent upload volume. Celery uses late acknowledgments and a prefetch multiplier of one to reduce the chance of losing in-flight jobs when a worker exits. Increase worker replicas/concurrency only after load testing OCR memory/CPU use. The Streamlit frontend sends the configured API key server-side from its container environment; do not expose a privileged shared key in a public deployment. Put authentication in a trusted server-side proxy or implement user-scoped auth before production. The backend Docker image already installs `tesseract-ocr`, so local Windows installation is not needed when you run the full Docker Compose stack.
 
 ## API overview
 
@@ -100,6 +145,15 @@ All routes are under `http://localhost:8000`. Set `X-API-Key: <API_KEY>` when `A
 
 `POST /documents` returns `202 Accepted`. Poll `GET /documents/{id}` until `completed`, `needs_review`, or `failed`. `needs_review` is a normal workflow state, not a processing failure.
 
+### Recover a document that failed because Tesseract was missing
+
+1. Install Tesseract on the backend machine using the steps above.
+2. Verify `tesseract --version` works in a newly opened terminal. If it does not, set `TESSERACT_CMD` in `backend/.env` to the full executable path.
+3. Restart FastAPI so it reloads the environment.
+4. In Streamlit, open **Review & correct**, select the failed document, and click **Reprocess this document**. The existing uploaded file is reused; uploading it again is unnecessary.
+
+You can also requeue it through `POST /documents/{id}/reprocess` in the API docs.
+
 ## Tests
 
 ```bash
@@ -107,7 +161,7 @@ cd backend
 python -m pytest -q
 ```
 
-The tests cover digital PDF text extraction, spreadsheet parsing, OCR, corrupted PDFs, conservative extraction, validation rules, service updates, API upload/correction/history, and PDF-to-PDF reconciliation. The OCR test requires Tesseract; skip it when Tesseract is not installed.
+The tests cover digital PDF text extraction, spreadsheet parsing, OCR, corrupted PDFs, conservative extraction, validation rules, service updates, API upload/correction/history, and PDF-to-PDF reconciliation. The OCR test requires the Tesseract executable; install it first or run tests in the provided backend Docker image.
 
 ## Reproducible evaluation
 

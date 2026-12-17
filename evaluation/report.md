@@ -44,7 +44,7 @@ The exact machine-readable result is in `latest_results.json`; regenerate it wit
 - XLS parsing is implemented through the `xlrd` engine declared in `requirements.txt`, but was not included in this offline evaluation run. The environment did not have `xlrd`, and package installation was unavailable during this build.
 - The optional LLM extraction and OpenAI embedding paths were not exercised because no API key was configured.
 - Celery/Redis and PostgreSQL are configured in Docker Compose but were not launched in this environment. The test suite exercised the local FastAPI background-task path.
-- The React files were authored, but a production frontend build could not be verified: npm dependency installation timed out in this environment.
+- The frontend was subsequently replaced with Streamlit. Its runtime was not exercised in the original backend evaluation; install `frontend/requirements.txt` and run the dashboard in the target environment.
 - No 1,000-page performance or concurrent throughput benchmark was run. The PDF reader processes pages sequentially and updates progress periodically; full-scale latency, memory use, and queue throughput still need measurement.
 
 ## Recommended next evaluation

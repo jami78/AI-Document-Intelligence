@@ -2,7 +2,7 @@
 
 ```mermaid
 flowchart TD
-    U[React / Vite UI] -->|multipart upload, status, corrections, search| API[FastAPI]
+    U[Streamlit UI] -->|multipart upload, status, corrections, search| API[FastAPI]
     API --> DB[(PostgreSQL / SQLite)]
     API -->|enqueue job| R[(Redis)]
     R --> W[Celery worker]
@@ -20,9 +20,9 @@ flowchart TD
     VAL --> DB
     EXT --> EMB[Optional OpenAI embeddings]
     EMB --> DB
-    UI -->|reconcile selected records| API
+    U -->|reconcile selected records| API
     API --> REC[Cross-document reconciliation]
-    REC --> UI
+    REC --> U
 ```
 
 ## Processing lifecycle
