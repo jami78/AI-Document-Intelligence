@@ -195,4 +195,5 @@ The evaluation script writes `evaluation/latest_results.json`. `evaluation/repor
 
 ## AI-assisted development disclosure
 
-This repository was prepared with AI assistance. The implementation should be reviewed, tested, and adapted by the submitting candidate. No production accuracy or compliance certification is implied by the sample evaluation.
+The assistance of AI was used to build this repository, including tasks such as modifying the code, testing, and writing the Readme.md and requirements.txt files. However, the design, folder structure, and code structure were conducted by me. 
+
